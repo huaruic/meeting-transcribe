@@ -1,11 +1,26 @@
-"""Write markdown + SRT outputs from a PolishedTranscript."""
+"""Write markdown + SRT outputs from a PolishedTranscript.
+
+Markdown:
+  - Plain prose; one sentence per paragraph (blank-line separated).
+  - No `## [mm:ss]` timestamps in the body — read it like an article.
+
+SRT:
+  - Uses the polished text per cue when the polished-sentence count matches the
+    ASR-segment count (the common case after split_long_segments).
+  - Falls back to raw ASR text when counts mismatch, preserving timing accuracy.
+"""
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from pathlib import Path
 
 from ..models import PolishedTranscript, Segment
+
+# Split on sentence-ending punctuation (CJK + ASCII) AND on hard line breaks
+# the LLM may emit when polishing. Keeps natural prose flow.
+_SENTENCE_BOUNDARY = re.compile(r"(?<=[。！？；\.\!\?])\s*|\n+")
 
 
 def _fmt_srt_ts(seconds: float) -> str:
@@ -28,30 +43,43 @@ def _fmt_md_ts(seconds: float) -> str:
     return f"{minutes:02d}:{secs:02d}"
 
 
-def write_srt(segments: list[Segment], dest: Path) -> Path:
+def split_into_sentences(text: str) -> list[str]:
+    """Split a polished body into one-sentence chunks for markdown / SRT mapping."""
+    if not text:
+        return []
+    return [s.strip() for s in _SENTENCE_BOUNDARY.split(text) if s.strip()]
+
+
+def write_srt(
+    segments: list[Segment],
+    dest: Path,
+    *,
+    polished_text: str | None = None,
+) -> Path:
+    """Write SRT. If `polished_text` is provided and its sentence count matches
+    the segment count, use polished sentences as cue text; otherwise use raw
+    segment text (safe fallback that keeps timing correct)."""
     dest.parent.mkdir(parents=True, exist_ok=True)
+
+    if polished_text:
+        sentences = split_into_sentences(polished_text)
+        if len(sentences) == len(segments):
+            texts = sentences
+        else:
+            texts = [s.text for s in segments]
+    else:
+        texts = [s.text for s in segments]
+
     lines: list[str] = []
-    for i, seg in enumerate(segments, 1):
+    for i, (seg, text) in enumerate(zip(segments, texts, strict=False), 1):
         lines.append(str(i))
         lines.append(f"{_fmt_srt_ts(seg.start)} --> {_fmt_srt_ts(seg.end)}")
-        lines.append(seg.text)
+        lines.append(text)
         lines.append("")
-    dest.write_text("\n".join(lines), encoding="utf-8")
+    # Trailing newline so the last cue is terminated by a full blank line (\n\n),
+    # which several strict players (DaVinci, some older Subtitle Edit versions) require.
+    dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return dest
-
-
-def _section_segments(segments: list[Segment], target_gap: float = 8.0) -> list[list[Segment]]:
-    """Group segments into markdown sections at silences ≥ target_gap seconds."""
-    if not segments:
-        return []
-    sections: list[list[Segment]] = [[segments[0]]]
-    for prev, cur in zip(segments, segments[1:], strict=False):
-        gap = cur.start - prev.end
-        if gap >= target_gap:
-            sections.append([cur])
-        else:
-            sections[-1].append(cur)
-    return sections
 
 
 def write_markdown(
@@ -63,6 +91,7 @@ def write_markdown(
     asr_engine: str,
     polish_engine: str,
 ) -> Path:
+    """Plain-prose markdown: header + one-sentence-per-paragraph body. No timestamps."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     duration = polished.audio_duration or (
         polished.segments[-1].end if polished.segments else 0.0
@@ -78,47 +107,20 @@ def write_markdown(
         "",
     ]
 
-    body: list[str] = []
+    # Choose the best available text: polished if the LLM ran, else concatenated raw segments.
     if polished.polished and polished.polished_text.strip():
-        # Section the polished text using segment timing as anchors.
-        # Strategy: split polished text into roughly the same number of paragraphs as raw sections,
-        # but preserve the LLM's paragraph breaks if present.
-        sections = _section_segments(polished.segments)
-        polished_paragraphs = [p.strip() for p in polished.polished_text.split("\n\n") if p.strip()]
-        if len(polished_paragraphs) == len(sections):
-            # Perfect alignment — pair each polished paragraph with the section's start time.
-            for section, paragraph in zip(sections, polished_paragraphs, strict=False):
-                start = section[0].start if section else 0.0
-                body.append(f"## [{_fmt_md_ts(start)}]")
-                body.append("")
-                body.append(paragraph)
-                body.append("")
-        else:
-            # Misaligned — emit one timestamped block per VAD section using raw segment text,
-            # plus a single "## Polished" block with the full polished text.
-            for section in sections:
-                start = section[0].start
-                joined = " ".join(s.text for s in section)
-                body.append(f"## [{_fmt_md_ts(start)}]")
-                body.append("")
-                body.append(joined)
-                body.append("")
-            body.append("---")
-            body.append("")
-            body.append("## Polished")
-            body.append("")
-            body.append(polished.polished_text.strip())
-            body.append("")
+        body_text = polished.polished_text.strip()
+    elif polished.segments:
+        body_text = " ".join(s.text for s in polished.segments)
     else:
-        # No LLM polish — emit raw sections only.
-        sections = _section_segments(polished.segments)
-        for section in sections:
-            start = section[0].start
-            joined = " ".join(s.text for s in section)
-            body.append(f"## [{_fmt_md_ts(start)}]")
-            body.append("")
-            body.append(joined)
-            body.append("")
+        body_text = ""
+
+    sentences = split_into_sentences(body_text)
+
+    body: list[str] = []
+    for sentence in sentences:
+        body.append(sentence)
+        body.append("")  # blank line → markdown paragraph break
 
     dest.write_text("\n".join(header + body), encoding="utf-8")
     return dest

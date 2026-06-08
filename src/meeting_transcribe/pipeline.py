@@ -159,7 +159,11 @@ def run_pipeline(
         asr_engine=asr_name,
         polish_engine="Qwen3-4B-Instruct (mlx-lm)" if polished_flag else "rule cleaner",
     )
-    write_srt(polished.segments, srt_path)
+    write_srt(
+        polished.segments,
+        srt_path,
+        polished_text=polished.polished_text if polished_flag else None,
+    )
 
     if not settings.keep_audio:
         try:

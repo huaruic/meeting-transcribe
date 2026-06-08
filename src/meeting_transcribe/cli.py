@@ -50,9 +50,11 @@ def _settings_from_flags(asr: str | None, keep_audio: bool) -> Settings:
     return s
 
 
-def _ensure_models_interactive(settings: Settings, *, yes: bool = False) -> bool:
+def _ensure_models_interactive(
+    settings: Settings, *, yes: bool = False, no_polish: bool = False
+) -> bool:
     """Verify required models are downloaded. Prompt if missing. Returns True on success."""
-    missing = missing_models(settings)
+    missing = [m for m in missing_models(settings) if not (no_polish and m.role == "polish")]
     if not missing:
         return True
 
@@ -111,7 +113,7 @@ def transcribe_cmd(
         raise typer.Exit(code=2)
 
     settings = _settings_from_flags(asr, keep_audio)
-    if not _ensure_models_interactive(settings, yes=yes):
+    if not _ensure_models_interactive(settings, yes=yes, no_polish=no_polish):
         raise typer.Exit(code=3)
 
     jobstore = JobStore(settings.jobs_path())
@@ -156,7 +158,7 @@ def watch_cmd(
         raise typer.Exit(code=2)
 
     settings = _settings_from_flags(asr, keep_audio)
-    if not _ensure_models_interactive(settings, yes=yes):
+    if not _ensure_models_interactive(settings, yes=yes, no_polish=no_polish):
         raise typer.Exit(code=3)
 
     jobstore = JobStore(settings.jobs_path())

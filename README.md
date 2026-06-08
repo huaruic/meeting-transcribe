@@ -46,49 +46,116 @@ meeting-transcribe ~/Downloads/bilingual.mp4 --asr whisper   # mixed EN+ZH speec
 ## Requirements
 
 - macOS on **Apple Silicon** (arm64). Tested on Python 3.12.
-- [ffmpeg](https://ffmpeg.org/) on `$PATH` (`brew install ffmpeg`)
-- ~4 GB free disk for first-run model download (cached in `~/.cache/huggingface/`)
+- [ffmpeg](https://ffmpeg.org/) on `$PATH` — `brew install ffmpeg`
+- [uv](https://github.com/astral-sh/uv) — `brew install uv` (or `curl -LsSf https://astral.sh/uv/install.sh | sh`). Plain `pip` also works; substitute `python -m venv` and `pip install` below.
+- ~4 GB free disk for the model cache (`~/.cache/huggingface/`). Models are downloaded **on first run**, not at install time.
 
 ## Install
 
 ```bash
 git clone https://github.com/huaruic/meeting-transcribe.git
 cd meeting-transcribe
-uv venv --python 3.12
-source .venv/bin/activate
-uv pip install -e ".[dev]"
+uv venv --python 3.12          # create an isolated Python 3.12 environment in .venv/
+source .venv/bin/activate      # activate it (your prompt should show (.venv))
+uv pip install -e .             # install meeting-transcribe + runtime deps (editable)
 ```
 
-Verify the environment:
+What each line does:
+
+| Command | What it does |
+|---|---|
+| `uv venv --python 3.12` | Creates a virtual environment in `.venv/` pinned to Python 3.12 so this project's deps don't pollute system Python. |
+| `source .venv/bin/activate` | Activates the venv so `meeting-transcribe`, `python`, `pip` all resolve inside `.venv/`. Run this in every new shell. |
+| `uv pip install -e .` | Installs the project from `pyproject.toml` in editable mode (`-e`) — runtime dependencies only (~150 MB: typer, mlx, mlx-lm, mlx-audio, faster-whisper, pydantic, …). |
+
+> Contributors only: `uv pip install -e ".[dev]"` instead — the `[dev]` extra adds pytest / ruff / mypy. End users don't need this.
+
+Verify the environment (checks ffmpeg, MLX, Apple Silicon, model cache):
 
 ```bash
 meeting-transcribe doctor
 ```
 
-Pre-download models (optional — happens lazily on first run otherwise):
+## First run — models download on demand
+
+The first time you transcribe anything, the tool checks the local Hugging Face cache. If the models are missing, it lists them and asks for confirmation before downloading:
+
+```
+$ meeting-transcribe ~/Downloads/sample.mp4
+some required models are not in the local cache:
+  - mlx-community/Qwen3-ASR-0.6B-4bit (~650 MB, role=asr)
+  - mlx-community/Qwen3-4B-Instruct-2507-4bit-DWQ (~2500 MB, role=polish)
+  estimated total download: ~3150 MB
+download now? [Y/n]:
+```
+
+Three ways to handle this:
 
 ```bash
+# A) Just answer "Y" when prompted (recommended for first try)
+meeting-transcribe ~/Downloads/sample.mp4
+
+# B) Auto-confirm — useful in scripts or background runs
+meeting-transcribe ~/Downloads/sample.mp4 --yes
+
+# C) Pre-download everything upfront (no surprises mid-pipeline)
 meeting-transcribe models download
 ```
 
-## Usage
+After this one-time download (~3 GB), everything is local. **No network calls during transcription or polish.**
+
+## Usage — two ASR engines
+
+Pick the engine that matches your audio. The polish stage (Qwen3-4B) is the same either way.
+
+### Option A — Qwen3-ASR (default, fastest)
+
+Best for single-language files — pure Chinese, or pure English. Runs on MLX → uses the Apple Neural Engine, low memory, ~2.4s for a 15s clip.
 
 ```bash
-# Single file (default)
-meeting-transcribe ~/Downloads/英文圆桌.mp4
+meeting-transcribe ~/Downloads/中文圆桌.mp4
+meeting-transcribe ~/Downloads/keynote-EN.mp4
+```
 
+Caveat: on a single mp4 that **mixes** EN + ZH speech, Qwen3-ASR may auto-detect one language and skip the other half. Use Option B in that case.
+
+### Option B — Whisper (mixed-language files)
+
+Best for recordings where speakers switch between English and Chinese mid-conversation. Uses `faster-whisper` (CTranslate2, CPU) — ~2× slower than Qwen3-ASR but handles language switches robustly.
+
+```bash
+meeting-transcribe ~/Downloads/bilingual-roundtable.mp4 --asr whisper
+```
+
+### Other modes
+
+```bash
 # Watchfolder — drop files into a directory, get .md + .srt next to each
 meeting-transcribe watch ~/Downloads/百度网盘/
 
-# Skip LLM polish (keep raw ASR output)
-meeting-transcribe ~/Downloads/demo.mp4 --no-polish
-
-# Force a specific language (default: auto)
+# Force a specific language instead of auto-detect
 meeting-transcribe ~/Downloads/keynote.mp4 --language en
 
-# Switch ASR engine
-meeting-transcribe ~/Downloads/audio.mp4 --asr whisper
+# Watchfolder with Whisper as the ASR engine
+meeting-transcribe watch ~/Downloads/inbox/ --asr whisper
 ```
+
+## Polish (LLM rewrite) — on by default
+
+By default every run goes through **Qwen3-4B-Instruct** to:
+
+- fix mistranscribed homophones (`物缘万里` → `不远万里`)
+- restore transliterated English names (`莫拉基` → `Lucky`) even if not in the hotword list
+- add CJK ↔ Latin spacing (`为了 Lucky`, not `为了Lucky`)
+- preserve hotwords verbatim
+
+To skip polish (raw ASR text only):
+
+```bash
+meeting-transcribe ~/Downloads/demo.mp4 --no-polish
+```
+
+With `--no-polish`, the polish model (2.5 GB) is **not downloaded** — useful on a tight disk or for a quick raw-text-only check. The output is still a `.md` + `.srt`, just without the LLM rewrite.
 
 ## Hotwords (preserve English terms in Chinese transcripts)
 
@@ -104,25 +171,28 @@ The hotword list at `~/.config/meeting-transcribe/hotwords.txt` is injected both
 
 For `英文圆桌.mp4`:
 
-- `英文圆桌.md` — markdown with `## [mm:ss]` timestamped sections and a polished body
-- `英文圆桌.srt` — standard SRT for video players
+- `英文圆桌.md` — plain-prose markdown (no timestamps in the body); one sentence per paragraph
+- `英文圆桌.srt` — standard SRT for video players; cue text uses the **polished** transcript when sentence count aligns with ASR segments
 
-Example:
+Example (`lucky_2.md`):
 
 ```markdown
-# sample-mixed
+# lucky_2
 
-> Source: `sample-mixed.mp4` · 00:15 · Whisper (faster-whisper) → Qwen3-4B-Instruct (mlx-lm)
-> Transcribed: 2026-06-08T04:34:55+08:00
+> Source: `lucky_2.mp4` · 00:15 · Qwen3-ASR-0.6B (mlx-audio) → Qwen3-4B-Instruct (mlx-lm)
+> Transcribed: 2026-06-08T12:56:24+08:00
 
-## [00:00]
+天津的叔叔，不远万里开车过来，就为了 Lucky。
 
-Hello, this is a test. We are evaluating the meeting transcribe pipeline.
-Key terms to watch are ChatGPT, MVP, and SaaS.
-你好，这是一个测试样本。我们要验证 meeting transcribe 这个工具的转写效果。
+对呀，笑死！
+
+Lucky，好，怎么样？
 ```
 
-CJK ↔ Latin spacing is applied in the polish stage (note the spaces around `meeting transcribe`).
+Notes:
+- CJK ↔ Latin spacing is applied in the polish stage (e.g. `为了 Lucky`).
+- Misheard idioms get restored where the LLM is confident (`物缘万里 → 不远万里`).
+- Transliterated English names get restored (`莫拉基 → Lucky`) even if not in the hotword list.
 
 ## Privacy
 

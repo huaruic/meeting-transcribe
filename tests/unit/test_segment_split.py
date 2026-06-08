@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from meeting_transcribe.models import Segment
 from meeting_transcribe.providers.asr import split_long_segments
 
