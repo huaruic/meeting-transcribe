@@ -1,0 +1,68 @@
+[project]
+name = "meeting-transcribe"
+version = "0.1.0"
+description = "Local-first CLI that turns long meeting videos into Chinese transcripts (markdown + SRT) via Qwen3-ASR + Qwen3-4B-Instruct on Apple Silicon (MLX)."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Ernest" }]
+requires-python = ">=3.11,<3.14"
+keywords = ["asr", "transcription", "mlx", "qwen", "subtitles", "macos"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: MacOS :: MacOS X",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+]
+dependencies = [
+    "typer>=0.12,<1.0",
+    "pydantic>=2.5,<3.0",
+    "pydantic-settings>=2.0,<3.0",
+    "watchdog>=4.0,<7.0",
+    "huggingface-hub>=0.20,<1.0",
+    "mlx>=0.20",
+    "mlx-lm>=0.20",
+    "mlx-audio>=0.4",
+    "faster-whisper>=1.0",
+    "rich>=13.0,<15.0",
+    "soundfile>=0.12",
+    "numpy>=1.24,<3.0",
+]
+
+[project.scripts]
+meeting-transcribe = "meeting_transcribe.cli:app"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "ruff>=0.6",
+    "mypy>=1.10",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/meeting_transcribe"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "W", "UP"]
+# E501: line too long handled by formatter
+# B008: typer.Option/Argument in defaults is the Typer idiom
+ignore = ["E501", "B008"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "slow: tests that load real ML models (opt-in via -m slow)",
+    "e2e: end-to-end real-model tests",
+]
+asyncio_mode = "auto"

@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Project
+.cache/
+.tmp/
+*.wav
+*.mp4
+*.aiff
+*.m4a
+.DS_Store
+
+# Test fixtures: keep only the script-generated bilingual sample (~158 KB)
+# committed for offline reproducibility; intermediates regenerate via
+# scripts/generate-sample.sh. Personal recordings used for manual e2e
+# verification are explicitly ignored.
+!tests/fixtures/sample-mixed.mp4
+!tests/fixtures/sample-mixed.wav
+tests/fixtures/lucky*
+tests/fixtures/uu*
+
+# IDE
+.vscode/
+.idea/
+*.swp
